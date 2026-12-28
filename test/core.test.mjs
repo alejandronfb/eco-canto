@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const src=html.match(/<script id="core">([\s\S]*?)<\/script>/)[1];
-const C=new Function(src+';return{yin,m2f,f2m,med,attack,heldNotes,toMelody,phrases,matchPhrase,fit,keyName,voiceLoop,nName}')();
+const C=new Function(src+';return{yin,m2f,f2m,med,attack,heldNotes,toMelody,phrases,matchPhrase,fit,keyName,voiceLoop,nName,kind,diagnose,findGroup}')();
 
 // Voz sintética: midi(t) a muestras, con armónicos
 function sing(midi,dur,sr=48000,amp=.1){const x=new Float32Array(dur*sr);let p=0;for(let i=0;i<x.length;i++){const m=midi(i/sr);if(m==null)continue;p+=2*Math.PI*C.m2f(m)/sr;x[i]=amp*(Math.sin(p)+.6*Math.sin(2*p)+.4*Math.sin(3*p)+.2*Math.sin(4*p))+(Math.random()-.5)*.002}return x}
@@ -31,3 +31,20 @@ test('la propia voz queda en bucle sin cambiar de nota',()=>{
   const x=sing(t=>t<.5?null:50+.1*Math.sin(2*Math.PI*5*t),3.5);const l=C.voiceLoop(x,48000);assert.ok(l);
   const y=new Float32Array(l.y.length*2);y.set(l.y);y.set(l.y,l.y.length);
   for(let i=0;i+2048<y.length;i+=1500)assert.ok(Math.abs(C.f2m(C.yin(y.subarray(i,i+2048),48000))-50)<.3)});
+
+test('explica qué pasó en la entrada',()=>{
+  const k=fn=>C.kind(enter(t=>t<.3?null:fn(t-.3)));
+  assert.equal(k(()=>57),'ok');
+  assert.equal(k(t=>t<.2?55.5:57),'sube');
+  assert.equal(k(t=>55+2*Math.min(1,t/.3)),'sube');
+  assert.equal(k(t=>t<.2?58.5:57),'baja');
+  assert.equal(k(()=>55),'otra');
+  assert.equal(k(t=>54+Math.min(1.5,t*3)),'busca')});
+test('resume el patrón de las entradas',()=>{
+  const l=(n,k,e,m=50)=>Array.from({length:n},()=>({m,e,k}));
+  assert.equal(C.diagnose(l(5,'ok',0)),null);
+  assert.equal(C.diagnose(l(20,'ok',5)).main,null);
+  const d=C.diagnose([...l(10,'ok',0,48),...l(8,'sube',-120,56),...l(2,'otra',-90,56)]);assert.equal(d.main,'sube');assert.equal(d.times,8);assert.equal(d.zone,'agudas')});
+test('encuentra grupos con errores de tipeo',()=>{const n=['Coldplay','José González','Alex Warren','Beirut','Oasis'];
+  assert.equal(C.findGroup('jose gonzalez',n),'José González');assert.equal(C.findGroup('Cold play',n),'Coldplay');assert.equal(C.findGroup('alex waren',n),'Alex Warren');assert.equal(C.findGroup('Muse',n),null);assert.equal(C.findGroup('Los Bunkers',n),null)});
+test('el rango cuenta una nota aguda temblorosa',()=>{const h=C.heldNotes(frames(sing(t=>60+.6*Math.sin(2*Math.PI*5*t),1)),300,false,1.2);assert.ok(h.length&&h.every(x=>Math.abs(x.m-60)<.5))});
