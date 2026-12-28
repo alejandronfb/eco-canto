@@ -54,7 +54,7 @@ input[type=range]{width:100%;max-width:320px;min-height:44px;accent-color:var(--
 .bars span{position:absolute;bottom:-22px;left:0;right:0;text-align:center;font-size:12px;color:var(--mut)}
 .list{list-style:none;padding:0;margin:0}
 .list li{padding:12px 0;border-top:1px solid var(--line)}
-.list li b{display:block}
+.list li b{display:block;overflow-wrap:anywhere}
 .list a{color:inherit}
 .live{font-family:Archivo,sans-serif;font-weight:600;font-size:22px;min-height:1.5em}
 .live:empty{display:none}
@@ -124,7 +124,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 </section>
 <section>
 <h2>Tus canciones</h2>
-<p>Toca la melodía en tu piano o guitarra, una nota a la vez y sin pedal. O cántala con "na", sin acompañamiento. Eco saca las notas, ve si te queda bien y te la deja para practicar por frases.</p>
+<p>Toca la melodía en tu piano o guitarra, una nota a la vez y dejando un respiro entre notas repetidas. En piano, sin pedal; en guitarra, apaga cada cuerda antes de la siguiente. O cántala con "na", sin acompañamiento. Eco saca las notas, ve si te queda bien y te la deja para practicar por frases.</p>
 <div class="row"><input type="text" id="sgName" placeholder="Nombre de la canción" aria-label="Nombre de la canción" maxlength="60" autocomplete="off"><button id="sgBtn">Grabar melodía</button></div>
 <div class="live" id="sgLive" aria-live="off"></div>
 <div id="sgOut"></div>
@@ -325,12 +325,14 @@ const SONGS=[
 ];
 {
 const $=id=>document.getElementById(id);
-const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 
 // ---------- Preferencias ----------
 let base=store.get('eco-base',null),range=store.get('eco-range',null),songs=store.get('eco-songs',[]);
+songs=Array.isArray(songs)?songs.filter(s=>s&&s.id&&Array.isArray(s.notes)&&s.notes.length):[];
+if(!(range?.hi>range?.lo))range=null;if(!Number.isFinite(base))base=null;
 const cable=()=>$('mode').value==='cable';
 const inKey=()=>cable()?'eco-in-cable':'eco-in';
 const LO=36,HI=84;
@@ -349,7 +351,7 @@ $('vol').onchange=e=>store.set('eco-vol',+e.target.value);
 $('tol').onchange=e=>store.set('eco-tol',e.target.value);
 $('baseSel').onchange=e=>{base=e.target.value?+e.target.value:null;store.set('eco-base',base)};
 const setRange=(lo,hi)=>{range=lo!=null&&hi!=null&&hi>lo?{lo,hi}:null;store.set('eco-range',range);renderSongs()};
-$('rgLo').onchange=$('rgHi').onchange=()=>{const a=$('rgLo').value,b=$('rgHi').value;setRange(a?+a:null,b?+b:null)};
+$('rgLo').onchange=$('rgHi').onchange=()=>{const a=$('rgLo').value,b=$('rgHi').value;if(a&&b&&+a>=+b){$('rgLive').textContent='La nota más grave tiene que ir en "Desde". Dejé tu rango como estaba.';showRange();return}$('rgLive').textContent='';setRange(a?+a:null,b?+b:null)};
 
 // ---------- Micrófono ----------
 let opening=null,ac=null,an=null,stream=null,buf=null,noise=.01,rms=0,pitch=0,dirty=true,devIds='',looping=false,onFrame=null;
@@ -427,9 +429,13 @@ function stop(msg){
   lock?.release?.().catch(()=>{});lock=null;
   if(a==='train')trainStopped();
   if(a==='range')$('rgBtn').textContent='Medir mi rango';
+  if(playBtn){playBtn.textContent='Escuchar';playBtn=null}
   if(a==='song')$('sgBtn').textContent='Grabar melodía';
-  if(msg&&m)m(msg);ui();
+  if(msg&&m)m(msg);ui();rest();
 }
+// Suelta el micrófono tras un minuto sin usarlo
+let idle=0;
+function rest(){clearTimeout(idle);idle=setTimeout(()=>{if(!act&&stream){stream.getTracks().forEach(t=>t.stop());dirty=true}},60000)}
 async function awake(g){try{const l=await navigator.wakeLock?.request('screen');if(alive(g))lock=l;else l?.release()}catch(e){}}
 
 // ---------- Sonido ----------
@@ -590,10 +596,11 @@ function trial(g){
   };
   function done(){onFrame=null;guideOff();showDot(null);S.cur=null;judge(g,it,A.result(),M,tr.map(p=>({t:p.t,m:p.m==null?null:p.m-oct})))}
 }
+const days=()=>Object.fromEntries(Object.entries(store.get('eco-days',{})).filter(([,d])=>d?.n>0&&d.e?.length));
 const dayKey=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 function log(m,e){
   (notesLog[m]=notesLog[m]||[]).push(e);notesLog[m]=notesLog[m].slice(-8);store.set('eco-notes',notesLog);
-  const h=store.get('eco-days',{}),k=dayKey(),d=h[k]||{n:0,h:0,e:[]};d.n++;if(Math.abs(e)<=50)d.h++;d.e=[...d.e,e].slice(-150);h[k]=d;store.set('eco-days',h);
+  const h=days(),k=dayKey(),d=h[k]||{n:0,h:0,e:[]};d.n++;if(Math.abs(e)<=50)d.h++;d.e=[...d.e,e].slice(-150);h[k]=d;store.set('eco-days',h);
   if(!isSong()){const l=$('lvl').value;recent[l]=[...(recent[l]||[]),Math.abs(e)<=50?1:0].slice(-20);store.set('eco-recent',recent)}
   stats();
 }
@@ -612,7 +619,7 @@ function judge(g,it,r,M,rel){
   $('phase').textContent=hit?'¡Justo!':a<=100?(up?'Casi, un poco alto':'Casi, un poco bajo'):a<=250?(up?'Entraste alto':'Entraste bajo'):(up?'Muy arriba':'Muy abajo');
   R.className=hit?'ok':'bad';
   let t=hit?'Entraste a '+(e>0?'+':'')+e+' cents.':(a>=95?'Entraste '+semis(e)+' '+(up?'más arriba':'más abajo')+'.':'Entraste '+a+' cents '+(up?'arriba':'abajo')+'.');
-  const later2=r.late??r.settled;
+  const later2=M.one?r.late??r.settled:null;
   if(!hit&&later2!=null&&Math.abs(later2)<=M.tol)t+=' Después la encontraste: ahora falta partir ahí.';
   else if(!hit)t+=up?' Imagínala un poco más grave.':' Imagínala un poco más aguda.';
   if(!M.one){const p=matchPhrase(rel,it.notes,Math.max(60,M.tol));t+=' Notas de la frase: '+p.hit+' de '+p.of+'.'}
@@ -637,7 +644,7 @@ function finishSession(){
   if(!isSong()&&+l<4&&rr.length>=20&&rr.reduce((x,y)=>x+y,0)/rr.length>=.7){$('upBtn').textContent='Pasar a '+$('lvl').options[+l].textContent;$('upBtn').hidden=false;$('upBtn').onclick=()=>{$('lvl').value=String(+l+1);$('lvl').onchange()}}
 }
 function stats(){
-  const h=store.get('eco-days',{}),d=h[dayKey()];
+  const h=days(),d=h[dayKey()];
   $('sPct').textContent=d?Math.round(d.h/d.n*100)+'%':'–';
   $('sErr').textContent=d?med(d.e.map(Math.abs)):'–';
   const b=d&&d.e.length>=8?med(d.e):null;$('sBias').textContent=b==null?'–':b>15?'Alto':b<-15?'Bajo':'Parejo';
@@ -693,16 +700,17 @@ function fitText(f,key){
 }
 function renderSongs(){
   // Lo que ya tocaste
+  const sel=$('lvl').value;
   for(const o of [...$('lvl').options])if(o.value.startsWith('s:'))o.remove();
   $('mine').replaceChildren(...songs.map(s=>{
     $('lvl').append(el('option',{value:'s:'+s.id,textContent:'Canción: '+s.name}));
     const[a,b]=spanOf(s),f=songFit(s);
     const btn=(t,fn)=>{const x=el('button',{className:'alt',textContent:t,onclick:fn});x.dataset.act=1;x.disabled=!!act;return x};
-    const del=btn('Borrar',()=>{if(!del.sure){del.sure=true;del.textContent='¿Borrar de verdad?';return}songs=songs.filter(x=>x!==s);store.set('eco-songs',songs);if(isSong()&&!songOf()||$('lvl').value==='s:'+s.id){$('lvl').value='1';$('lvl').onchange()}renderSongs()});
+    const del=btn('Borrar',()=>{if(!del.sure){del.sure=true;del.textContent='¿Borrar de verdad?';return}songs=songs.filter(x=>x!==s);store.set('eco-songs',songs);if($('lvl').value==='s:'+s.id){$('lvl').value='1';$('lvl').onchange()}renderSongs()});
     return el('li',{},el('b',{textContent:s.name}),el('p',{className:'muted',textContent:nName(a)+' a '+nName(b)+', '+s.notes.length+' notas. '+fitText(f)}),
-      el('div',{className:'row'},btn('Practicar',()=>{renderSongs();$('lvl').value='s:'+s.id;$('lvl').onchange();tab('train');$('goBtn').click()}),btn('Escuchar',()=>playSong(s.notes,f.k)),del));
+      el('div',{className:'row'},btn('Practicar',()=>{$('lvl').value='s:'+s.id;$('lvl').onchange();tab('train');$('goBtn').click()}),btn('Escuchar',e=>playSong(e.currentTarget,s.notes,f.k)),del));
   }));
-  if(!$('lvl').value)$('lvl').value='1';
+  $('lvl').value=sel;if(!$('lvl').value)$('lvl').value='1';
   // Catálogo
   const G=[['Te quedan en su tono',[]],['Te quedan cambiando el tono',[]],['Piden más rango del que tienes hoy',[]]];
   $('catHelp').textContent=(range?'Comparo el rango de cada canción con el tuyo. ':'Mide tu rango arriba y las ordeno según cuáles te quedan. ')+'Los rangos son aproximados, los publican otros sitios y pueden venir en otro tono que la grabación.';
@@ -712,7 +720,8 @@ function renderSongs(){
   G[0][1].sort((x,y)=>y[1].margin-x[1].margin);G[1][1].sort((x,y)=>Math.abs(x[1].d)-Math.abs(y[1].d));G[2][1].sort((x,y)=>x[1].over-y[1].over);
   $('cat').replaceChildren(...G.filter(x=>x[1].length).flatMap(([h,l])=>[el('h3',{textContent:h+' ('+l.length+')'}),el('ul',{className:'list'},...l.map(([s,f])=>row(s,f)))]));
 }
-const playSong=(notes,k=0)=>run('play',async g=>{await ready();if(!alive(g))return;let at=0;for(const n of notes){note(n.m+k,n.d/1000,{at});at+=n.d/1000}later(()=>stop(),at*1000+200)},m=>$('sgLive').textContent=m);
+let playBtn=null;
+const playSong=(btn,notes,k=0)=>{if(playBtn===btn){stop();return}if(act)return;playBtn=btn;run('play',async g=>{btn.textContent='Parar';btn.disabled=false;await ready();if(!alive(g))return;let at=0;for(const n of notes){note(n.m+k,n.d/1000,{at});at+=n.d/1000}later(()=>stop(),at*1000+200)},m=>$('sgLive').textContent=m)};
 $('sgBtn').onclick=()=>{
   const L=$('sgLive'),O=$('sgOut');
   if(act==='song'){
@@ -722,12 +731,12 @@ $('sgBtn').onclick=()=>{
     const name=$('sgName').value.trim()||'Canción '+(songs.length+1),s={id:Date.now().toString(36),name,notes:mel.slice(0,200)};
     const[a,b]=spanOf(s);L.textContent='';
     O.replaceChildren(el('p',{textContent:'Oí '+mel.length+' notas, de '+nName(a)+' a '+nName(b)+': '+mel.slice(0,24).map(n=>nName(n.m)).join(' ')+(mel.length>24?'…':'')}),
-      el('div',{className:'row'},...[['Escuchar',()=>playSong(mel)],['Guardar',()=>{songs=[s,...songs];store.set('eco-songs',songs);O.replaceChildren();$('sgName').value='';L.textContent='Guardada. Ya puedes practicarla.';renderSongs()}],['Descartar',()=>O.replaceChildren()]].map(([t,f],i)=>{const x=el('button',{className:i===1?'':'alt',textContent:t,onclick:f});x.dataset.act=1;return x})));
+      el('div',{className:'row'},...[['Escuchar',e=>playSong(e.currentTarget,mel)],['Guardar',()=>{songs=[s,...songs];if(!store.set('eco-songs',songs)){songs=songs.slice(1);L.textContent='No se pudo guardar: el navegador no deja o no queda espacio. Si estás en modo privado, abre una pestaña normal.';return}O.replaceChildren();$('sgName').value='';L.textContent='Guardada. Ya puedes practicarla.';renderSongs()}],['Descartar',()=>O.replaceChildren()]].map(([t,f],i)=>{const x=el('button',{className:i===1?'':'alt',textContent:t,onclick:f});x.dataset.act=1;return x})));
     return;
   }
   O.replaceChildren();
   run('song',async g=>{
-    L.textContent='Un segundo, en silencio…';awake(g);await ready();if(!alive(g))return;
+    $('sgBtn').tr=[];L.textContent='Un segundo, en silencio…';awake(g);await ready();if(!alive(g))return;
     $('sgBtn').textContent='Terminar';L.textContent='Toca la melodía…';const tr=$('sgBtn').tr=[],t0=performance.now();
     onFrame=now=>{tr.push({t:now,m:pitch?f2m(pitch):null,r:rms});L.textContent=pitch?nName(Math.round(f2m(pitch))):'…';if(now-t0>180000)$('sgBtn').click()};
   },m=>L.textContent=m);
