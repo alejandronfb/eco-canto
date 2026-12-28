@@ -61,6 +61,13 @@ a{color:inherit}
 .live+.row{margin-top:4px}
 .chip{min-height:44px;padding:0 14px;border-radius:22px}
 #coachBody ol{margin:0 0 12px;padding-left:22px}#coachBody li{margin-bottom:6px}
+@media(min-width:1000px){
+main,.top{max-width:1120px}
+#p-train:not([hidden]),#p-songs:not([hidden]),#p-set:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 40px;align-items:start}
+#p-songs,#p-set{grid-template-rows:auto 1fr}
+#p-songs>section:nth-child(1){grid-area:1/1}#p-songs>section:nth-child(2){grid-area:1/2/3/3}#p-songs>section:nth-child(3){grid-area:2/1}
+#p-set>section:nth-child(1){grid-area:1/1/3/2}#p-set>section:nth-child(2){grid-area:1/2}#p-set>section:nth-child(3){grid-area:2/2}
+}
 details{border-top:1px solid var(--line);padding:12px 0}
 summary{cursor:pointer;font-weight:600;min-height:32px}
 </style>
@@ -76,6 +83,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <main>
 
 <div id="p-train" role="tabpanel" aria-labelledby="t-train">
+<div class="col">
 <div id="stage">
 <div id="target"><span id="tNote">Escucha, imagina y canta</span><span id="tProg"></span></div>
 <div id="phase" aria-live="polite">Listo</div>
@@ -96,6 +104,8 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <option value="3">3. Saltos entre notas</option>
 <option value="4">4. Frases cortas</option>
 </select></label>
+</div>
+<div class="col">
 <section id="coach">
 <h2>Tu entrada</h2>
 <div id="coachBody"></div>
@@ -120,6 +130,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <p>Cada ronda parte y termina con cinco notas de prueba, sin ayuda visual, para que veas si avanzaste. Si fallas una nota, la repites una vez con la referencia más larga; si vuelves a fallar, reaparece un rato después. Las que más te cuestan salen más seguido.</p>
 <p>Cantar la nota una octava más arriba o más abajo también vale. Practica unos 10 minutos al día, y para si sientes la garganta cansada o apretada.</p>
 </details>
+</div>
 </div>
 
 <div id="p-songs" role="tabpanel" aria-labelledby="t-songs" hidden>
@@ -154,9 +165,16 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <h2>Audífonos y micrófono</h2>
 <label class="f"><span>Tipo de audífonos</span><select id="mode"><option value="cable">Con cable</option><option value="bt">AirPods o Bluetooth</option></select></label>
 <p class="muted" id="tipCable">Conéctalos antes de empezar. Si te tapan mucho los oídos, deja uno a medio poner para oír tu propia voz.</p>
-<p class="muted" id="tipBt">Ponlos en modo transparencia y elige aquí el micrófono del iPhone, no el de los audífonos.</p>
+<p class="muted" id="tipBt">Ponlos en modo transparencia y elige aquí el micrófono del equipo, no el de los audífonos: al usar el suyo, el sonido empeora.</p>
 <label class="f" id="inRow" hidden><span>Micrófono</span><select id="inSel"></select></label>
+<label class="f" id="outRow" hidden><span>Dónde suena la nota</span><select id="outSel"></select></label>
 <p id="micMsg" aria-live="polite">El micrófono se activa cuando lo necesitas.</p>
+<details id="winTip" hidden>
+<summary>Si el micrófono corta tus notas largas</summary>
+<p>Windows y Lenovo pueden filtrar el ruido del micrófono, y ese filtro a veces confunde una nota larga con ruido. Para cantar, conviene apagarlo:</p>
+<ol><li>En Lenovo Vantage, abre los ajustes de audio y apaga la cancelación de ruido y de eco del micrófono.</li><li>En Windows, abre Configuración, Sistema, Sonido, elige tu micrófono y desactiva las mejoras de audio.</li></ol>
+<p>Vuelve a encenderlo para tus videollamadas si lo usas.</p>
+</details>
 <label class="f"><span>Volumen de la nota</span><input type="range" id="vol" min="0.05" max="0.6" step="0.01"></label>
 <div class="row"><button id="sndBtn" class="alt">Probar sonido</button><button id="latBtn" class="alt">Medir retraso</button></div>
 <p id="latMsg" class="muted" aria-live="polite">Para medir el retraso, pega un audífono al micrófono. Sonarán seis clics.</p>
@@ -165,7 +183,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <h2>Tu voz</h2>
 <label class="f"><span>Nota cómoda</span><select id="baseSel"></select></label>
 <label class="chk"><input type="checkbox" id="own"> Oír la referencia con mi propia voz</label>
-<p class="muted">Suele ser más fácil imitarse a uno mismo. Cuando dominas una nota, Eco pasa a un tono neutro. La grabación queda solo en este teléfono.</p>
+<p class="muted">Suele ser más fácil imitarse a uno mismo. Cuando dominas una nota, Eco pasa a un tono neutro. La grabación queda solo en este navegador.</p>
 <div class="row"><button id="baseBtn" class="alt">Volver a grabar mi voz</button></div>
 <p id="baseMsg" aria-live="polite"></p>
 </section>
@@ -361,6 +379,7 @@ const SONGS=GROUPS.flatMap(([a,src,l])=>l.map(([t,lo,hi,key,s])=>({t,a,lo,hi,key
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
+const IOS=/iPhone|iPad/.test(navigator.userAgent)||/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1,WIN=/Windows/.test(navigator.userAgent);
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 
@@ -398,7 +417,7 @@ function frame(){
 const track=()=>stream?.getAudioTracks()[0];
 const micOk=()=>!dirty&&ac?.state==='running'&&track()?.readyState==='live'&&!track().muted;
 const listMics=async()=>(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');
-const idsOf=l=>l.map(d=>d.deviceId).sort().join();
+const idsOf=l=>l.map(d=>d.deviceId+d.groupId).sort().join();
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 // Deja el micrófono abierto y calibrado. Se llama siempre desde un toque, que es cuando Safari permite el audio.
 function ready(){
@@ -408,27 +427,35 @@ function ready(){
   return opening=openMic().catch(e=>{dirty=true;throw e}).finally(()=>{opening=null});
 }
 async function openMic(){
-  if(!navigator.mediaDevices?.getUserMedia)throw Error('Este navegador no deja usar el micrófono aquí. Abre la página directamente en Safari.');
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('Este navegador no deja usar el micrófono aquí. Abre la página directamente en '+(IOS?'Safari.':'Chrome.'));
   stream?.getTracks().forEach(t=>t.stop());ac?.close().catch(()=>{});
   ac=new (window.AudioContext||window.webkitAudioContext)();const resumed=ac.resume();
   const c={echoCancellation:false,noiseSuppression:false,autoGainControl:false},saved=store.get(inKey(),null);
   const open=id=>navigator.mediaDevices.getUserMedia({audio:id?{...c,deviceId:{exact:id}}:c});
   try{stream=await(saved?open(saved).catch(e=>{if(e.name==='NotAllowedError')throw e;return open(null)}):open(null))}
-  catch(e){throw Error(e.name==='NotAllowedError'?'Falta el permiso del micrófono. Actívalo en Safari, en el menú de la página junto a la dirección, y vuelve a tocar.':'No pude abrir el micrófono. Abre la página directamente en Safari, no dentro de otra app. ('+e.message+')')}
+  catch(e){throw Error(e.name==='NotAllowedError'?'Falta el permiso del micrófono. Actívalo en el ícono que está junto a la dirección de la página'+(WIN?', revisa que Windows deje usarlo en Configuración, Privacidad y seguridad, Micrófono,':'')+' y vuelve a intentar.':(e.name==='NotReadableError'?'Otro programa está usando el micrófono. Ciérralo y vuelve a intentar. (':e.name==='NotFoundError'?'No encontré ningún micrófono conectado. (':IOS?'No pude abrir el micrófono. Abre la página directamente en Safari, no dentro de otra app. (':'No pude abrir el micrófono. (')+e.message+')')}
   await Promise.race([resumed,wait(1500)]);
-  if(ac.state!=='running'){await ac.resume().catch(()=>{});if(ac.state!=='running')throw Error('El iPhone no soltó el audio. Toca de nuevo o cierra otras apps que suenen.')}
+  if(ac.state!=='running'){await ac.resume().catch(()=>{});if(ac.state!=='running')throw Error('El audio no partió. Inténtalo de nuevo o cierra otros programas que estén sonando.')}
   an=ac.createAnalyser();an.fftSize=2048;buf=new Float32Array(an.fftSize);
   ac.createMediaStreamSource(stream).connect(an);
   const devs=await listMics(),t=track(),sel=$('inSel');devIds=idsOf(devs);sel.innerHTML='';
-  devs.forEach(d=>sel.append(el('option',{value:d.deviceId,textContent:d.label||'Micrófono'})));
-  const cur=t.getSettings().deviceId;if(cur)sel.value=cur;$('inRow').hidden=devs.length<2;
+  // Chrome en Windows repite el micrófono como 'default' y 'communications'
+  const name=d=>(d.deviceId==='default'?'Predeterminado: ':'')+(d.label||'Sin nombre').replace(/^(Default|Predeterminado|Predeterminada) - /,'');
+  devs.filter(d=>d.deviceId!=='communications').forEach(d=>sel.append(el('option',{value:d.deviceId,textContent:name(d)})));
+  const cur=t.getSettings().deviceId;if(cur)sel.value=cur;if(sel.selectedIndex<0)sel.selectedIndex=0;$('inRow').hidden=sel.options.length<2;
+  if(ac.setSinkId){
+    const outs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput'&&d.deviceId&&d.deviceId!=='communications'),o=$('outSel'),want=store.get('eco-out','default');
+    o.replaceChildren(...outs.map(d=>el('option',{value:d.deviceId,textContent:name(d)})));$('outRow').hidden=outs.length<2;
+    const id=outs.some(d=>d.deviceId===want)?want:'default';if(outs.length)o.value=id;
+    if(id!=='default')await ac.setSinkId(id).catch(()=>{o.value='default'});
+  }
   const lost=()=>{if(t===track())interrupt('Se cortó el micrófono.')};t.onended=t.onmute=lost;
-  ac.onstatechange=function(){if(this===ac&&!dirty&&this.state!=='running')interrupt('El iPhone interrumpió el audio.')};
+  ac.onstatechange=function(){if(this===ac&&!dirty&&this.state!=='running')interrupt('Se interrumpió el audio.')};
   await calib();
   if(!looping){looping=true;requestAnimationFrame(frame)}
   const l=t.label;
-  $('micMsg').textContent=/airpods|bluetooth/i.test(l)?'Ojo: escucho por '+l+', que empeora el sonido. '+(cable()?'Desconecta el Bluetooth o elige otro micrófono.':'Elige el micrófono del iPhone en la lista.')
-    :'Escuchando con: '+(l||'micrófono del iPhone')+'.'+(noise>=.02?' Hay bastante ruido alrededor; un lugar más callado ayuda.':'');
+  $('micMsg').textContent=/airpods|bluetooth|hands-free|manos libres/i.test(l)?'Ojo: escucho por '+l+', que empeora el sonido. '+(cable()?'Desconecta el Bluetooth o elige otro micrófono.':'Elige el micrófono del equipo en la lista.')
+    :'Escuchando con: '+(l?name({deviceId:'',label:l}):'el micrófono del equipo')+'.'+(noise>=.02?' Hay bastante ruido alrededor; un lugar más callado ayuda.':'');
 }
 async function calib(){
   const v=[];await wait(150);
@@ -441,6 +468,8 @@ function interrupt(why){dirty=true;if(act)stop(why+' Toca el botón para seguir.
 document.addEventListener('visibilitychange',()=>{if(document.hidden){dirty=true;if(act)stop('Quedó en pausa mientras Eco no estaba en pantalla.')}});
 navigator.mediaDevices?.addEventListener?.('devicechange',async()=>{if(stream&&!dirty&&!opening&&idsOf(await listMics())!==devIds)interrupt('Cambiaron los audífonos o el micrófono.')});
 $('mode').onchange=e=>{store.set('eco-mode',e.target.value);showMode();dirty=true};
+$('outSel').onchange=e=>{store.set('eco-out',e.target.value);dirty=true;$('sndBtn').click()};
+$('winTip').hidden=!WIN;
 $('inSel').onchange=e=>{store.set(inKey(),e.target.value);dirty=true;run('mic',ready,m=>$('micMsg').textContent=m)};
 
 // ---------- Una sola cosa a la vez ----------
@@ -449,7 +478,7 @@ let act=null,gen=0,say=null,timers=[],lock=null;
 const BTN={train:'goBtn',base:'baseBtn',range:'rgBtn',song:'sgBtn'};
 function ui(){
   for(const [k,id] of Object.entries(BTN))$(id).disabled=!!act&&act!==k;
-  for(const id of ['rgUp','gpBtn','sndBtn','latBtn','inSel','mode','baseSel','rgLo','rgHi','lvl','own'])$(id).disabled=!!act;
+  for(const id of ['rgUp','gpBtn','sndBtn','latBtn','inSel','outSel','mode','baseSel','rgLo','rgHi','lvl','own'])$(id).disabled=!!act;
   document.querySelectorAll('[data-act]').forEach(b=>b.disabled=!!act);
 }
 const later=(f,ms)=>timers.push(setTimeout(f,ms));
@@ -817,7 +846,7 @@ $('sgBtn').onclick=()=>{
   if(act==='song'){
     const tr=$('sgBtn').tr||[];stop();
     const mel=toMelody(heldNotes(tr,90,true));
-    if(mel.length<3){L.textContent='Alcancé a oír '+mel.length+(mel.length===1?' nota':' notas')+'. Acerca el teléfono al instrumento y toca una nota a la vez.';return}
+    if(mel.length<3){L.textContent='Alcancé a oír '+mel.length+(mel.length===1?' nota':' notas')+'. Acerca el micrófono al instrumento y toca una nota a la vez.';return}
     const name=$('sgName').value.trim()||'Canción '+(songs.length+1),s={id:Date.now().toString(36),name,notes:mel.slice(0,200)};
     const[a,b]=spanOf(s);L.textContent='';
     O.replaceChildren(el('p',{textContent:'Oí '+mel.length+' notas, de '+nName(a)+' a '+nName(b)+': '+mel.slice(0,24).map(n=>nName(n.m)).join(' ')+(mel.length>24?'…':'')}),
@@ -842,7 +871,7 @@ $('latBtn').onclick=()=>run('lat',async g=>{
   const fire=()=>{t0=ac.currentTime+.12;hit=false;floor=0;
     const o=ac.createOscillator(),q=ac.createGain();o.frequency.value=2000;q.gain.setValueAtTime(.6,t0);q.gain.exponentialRampToValueAtTime(.001,t0+.03);o.connect(q).connect(ac.destination);o.start(t0);o.stop(t0+.04)};
   const done=()=>{stop();
-    if(found.length<4){$('latMsg').textContent='No escuché bien los clics. Sube el volumen del teléfono, acerca más el audífono al micrófono y prueba de nuevo.';return}
+    if(found.length<4){$('latMsg').textContent='No escuché bien los clics. Sube el volumen del equipo, acerca más el audífono al micrófono y prueba de nuevo.';return}
     const ms=Math.round(med(found)*1000);
     $('latMsg').textContent='Retraso de ida y vuelta: '+ms+' ms. '+(ms<=80?'Muy bueno.':ms<=150?'Sirve para la ayuda al oído.':'Alto, típico de Bluetooth. Con cable debería bajar.')};
   fire();
@@ -863,6 +892,9 @@ function tab(n){
   scrollTo(0,0);if(n==='train'&&shown)draw(shown);
 }
 TABS.forEach((t,i)=>{$('t-'+t).onclick=()=>tab(t);$('t-'+t).onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=TABS[(i+d+3)%3];tab(n);$('t-'+n).focus()}}});
+
+// Con teclado, la barra espaciadora empieza y pausa
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&!e.repeat&&!$('p-train').hidden&&!/^(BUTTON|SELECT|INPUT|SUMMARY|A)$/.test(e.target.tagName)){e.preventDefault();$('goBtn').click()}});
 
 renderSongs();$('lvl').value=['e','1','2','3','4'].includes(store.get('eco-lvl','1'))?store.get('eco-lvl','1'):'1';stats();coach();clearMeter();ui();
 if(base!=null)$('result').textContent='Conecta tus audífonos y toca Empezar.';
