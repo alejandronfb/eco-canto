@@ -55,9 +55,12 @@ input[type=range]{width:100%;max-width:320px;min-height:44px;accent-color:var(--
 .list{list-style:none;padding:0;margin:0}
 .list li{padding:12px 0;border-top:1px solid var(--line)}
 .list li b{display:block;overflow-wrap:anywhere}
-.list a{color:inherit}
+a{color:inherit}
 .live{font-family:Archivo,sans-serif;font-weight:600;font-size:22px;min-height:1.5em}
 .live:empty{display:none}
+.live+.row{margin-top:4px}
+.chip{min-height:44px;padding:0 14px;border-radius:22px}
+#coachBody ol{margin:0 0 12px;padding-left:22px}#coachBody li{margin-bottom:6px}
 details{border-top:1px solid var(--line);padding:12px 0}
 summary{cursor:pointer;font-weight:600;min-height:32px}
 </style>
@@ -87,11 +90,16 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <button id="upBtn" class="alt" style="margin-top:10px" hidden></button>
 </div>
 <label class="f"><span>Qué practicar</span><select id="lvl">
+<option value="e">Taller de entrada</option>
 <option value="1">1. Notas cerca de tu voz cómoda</option>
 <option value="2">2. Una octava completa</option>
 <option value="3">3. Saltos entre notas</option>
 <option value="4">4. Frases cortas</option>
 </select></label>
+<section id="coach">
+<h2>Tu entrada</h2>
+<div id="coachBody"></div>
+</section>
 <section>
 <h2>Hoy</h2>
 <div class="stats">
@@ -117,10 +125,19 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <div id="p-songs" role="tabpanel" aria-labelledby="t-songs" hidden>
 <section>
 <h2>Tu rango cómodo</h2>
-<p id="rgHelp">Canta "aaa" bajando hasta tu nota más grave y luego subiendo hasta la más aguda. Mantén cada extremo un segundo, sin forzar. Cuenta solo lo que te salga cómodo.</p>
+<p id="rgHelp">Primero bajas hasta tu nota más grave y después subes hasta la más aguda. Mantén cada extremo un segundo, sin apretar la garganta.</p>
 <div class="live" id="rgLive" aria-live="off"></div>
-<div class="row"><button id="rgBtn">Medir mi rango</button></div>
+<div class="row"><button id="rgBtn">Medir mi rango</button><button id="rgUp" class="alt" hidden>Buscar más arriba</button></div>
 <div class="row"><label>Desde <select id="rgLo" aria-label="Nota más grave cómoda"></select></label><label>hasta <select id="rgHi" aria-label="Nota más aguda cómoda"></select></label></div>
+</section>
+<section>
+<h2>Canciones de tus grupos</h2>
+<div class="row"><input type="text" id="gpName" list="gpAll" placeholder="Escribe un grupo o cantante" aria-label="Grupo o cantante" maxlength="60" autocomplete="off"><button id="gpBtn">Agregar</button></div>
+<datalist id="gpAll"></datalist>
+<div class="row" id="gpMine"></div>
+<p id="gpMsg" aria-live="polite"></p>
+<div id="cat"></div>
+<p class="muted" id="catHelp"></p>
 </section>
 <section>
 <h2>Tus canciones</h2>
@@ -129,11 +146,6 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
 <div class="live" id="sgLive" aria-live="off"></div>
 <div id="sgOut"></div>
 <ul class="list" id="mine"></ul>
-</section>
-<section>
-<h2>Canciones que te pueden quedar</h2>
-<p class="muted" id="catHelp"></p>
-<div id="cat"></div>
 </section>
 </div>
 
@@ -207,7 +219,7 @@ function attack(){
 }
 
 // Convierte una pista [{t,m,r}] (ms, midi con decimales o null, volumen) en notas sostenidas
-function heldNotes(track,minMs,attacks=false){
+function heldNotes(track,minMs,attacks=false,wob=.75){
   const out=[];let cur=[],odd=[];
   const close=()=>{if(cur.length&&cur[cur.length-1].t-cur[0].t>=minMs)out.push({m:med(cur.map(p=>p.m)),t0:cur[0].t,t1:cur[cur.length-1].t});cur=[]};
   let sum=0;const add=p=>{if(!cur.length)sum=0;cur.push(p);sum+=p.m};
@@ -217,8 +229,8 @@ function heldNotes(track,minMs,attacks=false){
       let q=null;for(let i=cur.length-1;i>=0;i--)if(p.t-cur[i].t>=60){q=cur[i];break}
       if(q&&p.r>q.r*1.7){close();odd=[]}
     }
-    if(!cur.length||Math.abs(p.m-sum/cur.length)<.75){add(p);odd=[]}
-    else{odd.push(p);if(odd.length>=3){close();const o=odd;odd=[];const c=med(o.map(x=>x.m));o.forEach(x=>{if(Math.abs(x.m-c)<.75)add(x)})}}
+    if(!cur.length||Math.abs(p.m-sum/cur.length)<wob){add(p);odd=[]}
+    else{odd.push(p);if(odd.length>=3){close();const o=odd;odd=[];const c=med(o.map(x=>x.m));o.forEach(x=>{if(Math.abs(x.m-c)<wob)add(x)})}}
   }
   close();return out;
 }
@@ -281,48 +293,71 @@ function voiceLoop(x,sr){
   const g=.35/(Math.sqrt(e/lag)||1);let pk=0;for(let i=0;i<lag;i++){y[i]*=g;pk=Math.max(pk,Math.abs(y[i]))}
   return{y,m:best.m,sr,pk};
 }
+
+// Qué pasó en una entrada: ok, sube (parte abajo y llega), baja (parte arriba y llega), otra (firme en otra nota), busca (se mueve sin llegar)
+function kind(r,tol=50){
+  if(Math.abs(r.entry)<=tol)return 'ok';
+  const s=r.settled??r.late,l=r.late??r.settled;
+  if(s==null)return 'otra';
+  if(Math.abs(l)<=60||Math.abs(s)<=60)return r.entry<0?'sube':'baja';
+  return Math.abs(s-r.entry)<=60?'otra':'busca';
+}
+// Patrón de las últimas entradas [{m,e,k}]. Necesita al menos 8.
+function diagnose(list){
+  const l=list.slice(-40);if(l.length<8)return null;
+  const miss=l.filter(x=>x.k!=='ok'),n={};miss.forEach(x=>n[x.k]=(n[x.k]||0)+1);
+  const main=Object.keys(n).sort((a,b)=>n[b]-n[a])[0]||null;
+  const o=[...l].sort((a,b)=>a.m-b.m),t=Math.floor(o.length/3),lo=med(o.slice(0,t).map(x=>x.e)),hi=med(o.slice(-t).map(x=>x.e)),far=o[o.length-1].m-o[0].m>=5;
+  return{total:l.length,miss:miss.length,main:miss.length/l.length>=.2?main:null,times:n[main]||0,
+    side:main==='otra'?med(miss.filter(x=>x.k==='otra').map(x=>x.e)):0,zone:far&&hi<-50&&hi<lo-40?'agudas':far&&lo>50&&lo>hi+40?'graves':null};
+}
+// Busca un grupo aunque falten tildes o haya un error de tipeo
+const plain=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9 ]/g,'').replace(/\s+/g,' ').trim();
+function findGroup(q,names){
+  q=plain(q);if(!q)return null;const p=names.map(n=>[n,plain(n)]);
+  const e=p.find(x=>x[1]===q)||(q.length>=4&&p.find(x=>x[1].includes(q)));if(e)return e[0];
+  const dist=(a,b)=>{let d=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){let pr=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,pr+(a[i-1]===b[j-1]?0:1));pr=t}}return d[b.length]};
+  const c=p.map(x=>[x[0],dist(q,x[1])]).sort((a,b)=>a[1]-b[1])[0];return q.length>=5&&c[1]<=(q.length>=8?2:1)?c[0]:null;
+}
 </script>
 <script>
 'use strict';
-// Rangos publicados por terceros: [título, artista, grave, aguda, tono, fuente]
-const SONGS=[
-["En la Ciudad de la Furia","Soda Stereo",55,81,"Em","https://singingcarrots.com/song?song=soda-stereo-en-la-ciudad-de-la-furia"],
-["A Dios Le Pido","Juanes",52,67,"Am","https://singingcarrots.com/song?song=juanes-a-dios-le-pido"],
-["La Camisa Negra","Juanes",55,67,"Gm","https://singingcarrots.com/song?song=juanes-la-camisa-negra"],
-["La Paga","Juanes",50,64,"Am","https://singingcarrots.com/song?song=juanes-la-paga"],
-["Fotografía","Juanes",43,67,"C","https://singingcarrots.com/song?song=juanes-fotografia"],
-["Nada Valgo Sin Tu Amor","Juanes",40,67,null,"https://singingcarrots.com/song-chart-style/rock-en-espanol"],
-["Corazón Partío","Alejandro Sanz",45,67,null,"https://singingcarrots.com/song-chart-style/latin-pop"],
-["Cuando Nadie Me Ve","Alejandro Sanz",47,69,null,"https://singingcarrots.com/song-chart-style/latin-pop"],
-["Historia de un Amor","Luis Miguel",52,67,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Contigo en la Distancia","Luis Miguel",50,69,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Amor Eterno","Juan Gabriel",45,62,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Baila Esta Cumbia","Selena",55,69,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Eres Tú","Mocedades",58,75,null,"https://singingcarrots.com/song-chart-style/latin"],
-["El Día Que Me Quieras","Carlos Gardel",46,63,null,"https://singingcarrots.com/song-chart-style/south-american"],
-["Por una Cabeza","Carlos Gardel",47,64,null,"https://singingcarrots.com/song-chart-style/south-american"],
-["Volver","Carlos Gardel",45,65,null,"https://singingcarrots.com/song-chart-style/south-american"],
-["Chan Chan","Buena Vista Social Club",48,66,null,"https://singingcarrots.com/song-chart-style/spanish"],
-["La Bamba","Ritchie Valens",55,65,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Solamente Una Vez","Agustín Lara",49,62,null,"https://singingcarrots.com/song-chart-style/latin-pop"],
-["Bailando (versión en español)","Enrique Iglesias",50,67,null,"https://singingcarrots.com/song-chart-style/latin"],
-["Yesterday","The Beatles",50,65,null,"https://singingcarrots.com/artist-range?artist=The+Beatles"],
-["Hey Jude","The Beatles",49,69,null,"https://singingcarrots.com/artist-range?artist=The+Beatles"],
-["In My Life","The Beatles",48,60,null,"https://singingcarrots.com/artist-range?artist=The+Beatles"],
-["Stand by Me","Oasis",52,64,null,"https://singingcarrots.com/artist-range?artist=Oasis"],
-["Yellow","Coldplay",54,68,null,"https://singingcarrots.com/artist-range?artist=Coldplay"],
-["The Scientist","Coldplay",48,69,null,"https://singingcarrots.com/artist-range?artist=Coldplay"],
-["Creep","Radiohead",47,71,null,"https://singingcarrots.com/artist-range?artist=Radiohead"],
-["Karma Police","Radiohead",48,67,null,"https://singingcarrots.com/artist-range?artist=Radiohead"],
-["Ain't No Sunshine","Bill Withers",52,67,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["Hello","Lionel Richie",52,65,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["Piano Man","Billy Joel",45,67,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["And So It Goes","Billy Joel",48,60,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["Riders on the Storm","The Doors",50,59,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["Three Little Birds","Bob Marley",57,69,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],
-["Someone like You","Adele",54,76,"A","https://en.wikipedia.org/wiki/Someone_like_You_(Adele_song)"],
-["Hips Don't Lie","Shakira",56,70,"Bbm","https://en.wikipedia.org/wiki/Hips_Don%27t_Lie"],
+// Rangos publicados por terceros, por grupo: [grupo, fuente, [[canción, grave, aguda, tono?, otra fuente?]...]]
+const GROUPS=[
+["Alex Warren","https://singingcarrots.com/artist-range?artist=Alex+Warren",[["Before You Leave Me",55,79],["Ordinary",57,81],["Eternity",55,79],["Carry You Home",55,79],["Burning Down",57,81],["Fine Place to Die",57,81,null,"https://www.musicnotes.com/sheetmusic/alex-warren/fine-place-to-die/MN0310462"]]],
+["José González","https://singingcarrots.com/artist-range?artist=Jose+Gonzalez",[["Heartbeats",46,58],["Stay Alive",50,64,null,"https://singingcarrots.com/artist-range?artist=Jos%C3%A9+Gonzalez"]]],
+["Beirut","https://singingcarrots.com/artist-range?artist=Beirut",[["No No No",55,62]]],
+["Coldplay","https://singingcarrots.com/artist-range?artist=Coldplay",[["Viva la Vida",63,80],["Yellow",54,68],["Wish I Was Here",40,50],["The Scientist",48,69],["Lost? (Acoustic)",47,64],["Paradise",45,69],["Fix You",46,70],["Clocks",46,68],["Charlie Brown",53,70],["A Sky Full of Stars",56,78],["Politik",48,63],["'Til Kingdom Come",47,60],["Green Eyes",45,61],["Parachutes",52,61],["Violet Hill",47,63],["Trouble",54,69],["Us Against the World",43,62],["Gravity",46,60],["Life In Technicolor II",53,65],["Adventure of a Lifetime",55,76],["In My Place",48,66],["Speed of Sound",42,69],["Princess of China",43,76],["Magic",52,74],["Shiver",52,76],["Christmas Lights",40,67],["Sparks",46,68],["God Put a Smile Upon Your Face",45,60],["Every Teardrop Is a Waterfall",50,67],["Hymn for the Weekend",46,70],["Amsterdam",46,67],["Everyday Life",45,67],["Swallowed In the Sea",45,69],["Everglow",45,71],["What If?",44,71],["Animals",41,57],["Don't Panic",45,67],["Hurts Like Heaven",53,70],["Ink",44,70],["Atlas",44,68],["Hypnotised",45,69],["Champion of the World",43,64],["Now My Feet Won't Touch the Ground",43,60],["A Rush of Blood to the Head",43,65],["Spies",49,68],["Reign of Love",45,62],["The Goldrush",48,62],["Lovers In Japan",50,67],["Strawberry Swing",51,79],["Talk",55,72],["Cemeteries of London",50,67],["Daylight",46,68],["The Hardest Part",43,70],["Warning Sign",50,70],["Orphans",52,73],["feelslikeimfallinginlove",55,79],["Midnight",58,73],["See You Soon",44,71],["Death and All His Friends",48,67]]],
+["The National","https://singingcarrots.com/artist-range?artist=The+National",[["Demons",38,59],["Lean",40,64],["Bloodbuzz Ohio",40,52],["Exile Vilify",47,58],["Fake Empire",43,52],["I Need My Girl",43,56],["Light Years",39,56]]],
+["Bon Iver","https://singingcarrots.com/artist-range?artist=Bon+Iver",[["Holocene",60,69],["Flume",59,71],["Skinny Love",55,79],["Towers",47,61],["For Emma",55,72],["Michicant",53,68],["Perth",46,72],["Roslyn",46,67],["00000 Million",48,65],["Calgary",58,67],["Re: Stacks",49,69],["33 \"God\"",47,71],["22 (Over Soon)",43,69]]],
+["Jack Johnson","https://singingcarrots.com/artist-range?artist=Jack+Johnson",[["Banana Pancakes",45,64],["Better Together",46,60],["Do You Remember",43,60],["Upside Down",43,59],["Rodeo Clowns",47,56],["We're Going To Be Friends",45,59],["Sitting, Waiting, Wishing",43,64],["Cocoon",47,61],["Turn Your Love",45,60],["Good People",43,67],["Times Like These",42,59],["Never Know",42,64],["Adrift",45,60],["Posters",47,59],["Flake",46,68],["Holes To Heaven",50,59],["Staple It Together",45,60],["Bubble Toes",43,65],["You and Your Heart",50,64],["Sleep Through the Static",43,60],["Traffic In the Sky",43,59],["Wrong Turn",43,60],["All At Once",41,57],["If I Had Eyes",45,71]]],
+["Damien Rice","https://singingcarrots.com/artist-range?artist=Damien+Rice",[["The Blower's Daughter",47,68],["I Remember",45,67],["Cannonball",41,62],["Cold Water",43,69],["Trusty & True",44,63],["Cheers Darlin'",43,64],["The Box",47,67],["Accidental Babies",43,60],["I Don't Want To Change You",48,64],["It Takes a Lot to Know a Man",46,63],["Older Chests",48,65]]],
+["Ed Sheeran","https://singingcarrots.com/artist-range?artist=Ed+Sheeran",[["Perfect",55,68],["Thinking Out Loud",57,69],["Photograph",48,72],["Shape of You",44,59],["The A Team",52,69],["I See Fire",47,74],["Galway Girl",50,64],["Don't",47,64],["Give Me Love",43,71],["Happier",45,72],["Tenerife Sea",43,64],["The Parting Glass",52,68],["Afterglow",48,65],["Lego House",41,69],["I Will Take You Home",49,62],["Kiss Me",45,69],["Hearts Don't Break Around Here",50,64]]],
+["Lewis Capaldi","https://singingcarrots.com/artist-range?artist=Lewis+Capaldi",[["Someone You Loved",50,69],["Hold Me While You Wait",43,69],["Before You Go",44,70],["Bruises",48,72],["Forever",53,68],["Survive",62,86]]],
+["Radiohead","https://singingcarrots.com/artist-range?artist=Radiohead",[["Creep",47,71],["Everything In Its Right Place",58,65],["Exit Music (For a Film)",47,67],["Fake Plastic Trees",52,69],["Karma Police",48,67],["No Surprises",46,76],["Lucky",52,64],["Let Down",52,62],["Knives Out",51,63],["Reckoner",55,71],["Airbag",52,64],["High and Dry",52,68],["Nude",52,71],["All I Need",48,67],["Pyramid Song",54,67],["Codex",50,62],["Desert Island Disk",47,62],["Street Spirit (Fade Out)",47,64],["Glass Eyes",48,63],["Decks Dark",50,64],["Weird Fishes / Arpeggi",43,66],["House of Cards",53,72]]],
+["Oasis","https://singingcarrots.com/artist-range?artist=Oasis",[["Wonderwall",55,69],["Live Forever",50,71],["Don't Look Back in Anger",55,69],["Champagne Supernova",52,66],["Songbird",52,62],["Half the World Away",48,64],["Better Man",49,61],["Stop Crying Your Heart Out",57,71],["Talk Tonight",50,64],["Little By Little",45,69],["Supersonic",52,66],["Married With Children",48,64],["The Importance of Being Idle",43,57],["She Is Love",50,64],["Stand by Me",52,64],["Cast No Shadow",55,64],["Don't Go Away",55,67],["The Masterplan",55,65],["I'm Outta Time",38,55],["Let There Be Love",55,69]]],
+["The Beatles","https://singingcarrots.com/artist-range?artist=The+Beatles",[["Yesterday",50,65],["Blackbird",52,67],["Hey Jude",49,69],["Something",55,67],["Yellow Submarine",50,64],["Come Together",59,69],["Help!",48,64],["Can't Buy Me Love",48,60],["Michelle",49,65],["While My Guitar Gently Weeps",52,69],["In My Life",48,60],["With a Little Help from My Friends",48,60],["Good Night",46,55],["Eleanor Rigby",52,69],["Across the Universe",48,62],["And I Love Her",47,65],["All My Loving",48,60],["All You Need Is Love",50,64],["Eight Days a Week",52,60],["When I'm Sixty Four",51,67],["I Feel Fine",49,60],["Penny Lane",48,62],["Strawberry Fields Forever",48,60],["Norwegian Wood",50,64],["Nowhere Man",48,60],["A Hard Day's Night",48,62],["Lucy in the Sky with Diamonds",55,67],["Ob-La-Di, Ob-La-Da",51,65],["For No One",52,65],["A Day in the Life",47,67]]],
+["Soda Stereo","https://singingcarrots.com/song?song=soda-stereo-en-la-ciudad-de-la-furia",[["En la Ciudad de la Furia",55,81,"Em","https://singingcarrots.com/song?song=soda-stereo-en-la-ciudad-de-la-furia"]]],
+["Juanes","https://singingcarrots.com/song?song=juanes-a-dios-le-pido",[["A Dios Le Pido",52,67,"Am","https://singingcarrots.com/song?song=juanes-a-dios-le-pido"],["La Camisa Negra",55,67,"Gm","https://singingcarrots.com/song?song=juanes-la-camisa-negra"],["La Paga",50,64,"Am","https://singingcarrots.com/song?song=juanes-la-paga"],["Fotografía",43,67,"C","https://singingcarrots.com/song?song=juanes-fotografia"],["Nada Valgo Sin Tu Amor",40,67,null,"https://singingcarrots.com/song-chart-style/rock-en-espanol"]]],
+["Alejandro Sanz","https://singingcarrots.com/song-chart-style/latin-pop",[["Corazón Partío",45,67,null,"https://singingcarrots.com/song-chart-style/latin-pop"],["Cuando Nadie Me Ve",47,69,null,"https://singingcarrots.com/song-chart-style/latin-pop"]]],
+["Luis Miguel","https://singingcarrots.com/song-chart-style/latin",[["Historia de un Amor",52,67,null,"https://singingcarrots.com/song-chart-style/latin"],["Contigo en la Distancia",50,69,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Juan Gabriel","https://singingcarrots.com/song-chart-style/latin",[["Amor Eterno",45,62,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Selena","https://singingcarrots.com/song-chart-style/latin",[["Baila Esta Cumbia",55,69,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Mocedades","https://singingcarrots.com/song-chart-style/latin",[["Eres Tú",58,75,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Carlos Gardel","https://singingcarrots.com/song-chart-style/south-american",[["El Día Que Me Quieras",46,63,null,"https://singingcarrots.com/song-chart-style/south-american"],["Por una Cabeza",47,64,null,"https://singingcarrots.com/song-chart-style/south-american"],["Volver",45,65,null,"https://singingcarrots.com/song-chart-style/south-american"]]],
+["Buena Vista Social Club","https://singingcarrots.com/song-chart-style/spanish",[["Chan Chan",48,66,null,"https://singingcarrots.com/song-chart-style/spanish"]]],
+["Ritchie Valens","https://singingcarrots.com/song-chart-style/latin",[["La Bamba",55,65,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Agustín Lara","https://singingcarrots.com/song-chart-style/latin-pop",[["Solamente Una Vez",49,62,null,"https://singingcarrots.com/song-chart-style/latin-pop"]]],
+["Enrique Iglesias","https://singingcarrots.com/song-chart-style/latin",[["Bailando (versión en español)",50,67,null,"https://singingcarrots.com/song-chart-style/latin"]]],
+["Bill Withers","https://singingcarrots.com/song-chart-style-voice/rock/baritone",[["Ain't No Sunshine",52,67,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"]]],
+["Lionel Richie","https://singingcarrots.com/song-chart-style-voice/rock/baritone",[["Hello",52,65,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"]]],
+["Billy Joel","https://singingcarrots.com/song-chart-style-voice/rock/baritone",[["Piano Man",45,67,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"],["And So It Goes",48,60,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"]]],
+["The Doors","https://singingcarrots.com/song-chart-style-voice/rock/baritone",[["Riders on the Storm",50,59,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"]]],
+["Bob Marley","https://singingcarrots.com/song-chart-style-voice/rock/baritone",[["Three Little Birds",57,69,null,"https://singingcarrots.com/song-chart-style-voice/rock/baritone"]]],
+["Adele","https://en.wikipedia.org/wiki/Someone_like_You_(Adele_song)",[["Someone like You",54,76,"A","https://en.wikipedia.org/wiki/Someone_like_You_(Adele_song)"]]],
+["Shakira","https://en.wikipedia.org/wiki/Hips_Don%27t_Lie",[["Hips Don't Lie",56,70,"Bbm","https://en.wikipedia.org/wiki/Hips_Don%27t_Lie"]]],
 ];
+const SONGS=GROUPS.flatMap(([a,src,l])=>l.map(([t,lo,hi,key,s])=>({t,a,lo,hi,key,src:s||src})));
 {
 const $=id=>document.getElementById(id);
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}};
@@ -414,7 +449,7 @@ let act=null,gen=0,say=null,timers=[],lock=null;
 const BTN={train:'goBtn',base:'baseBtn',range:'rgBtn',song:'sgBtn'};
 function ui(){
   for(const [k,id] of Object.entries(BTN))$(id).disabled=!!act&&act!==k;
-  for(const id of ['sndBtn','latBtn','inSel','mode','baseSel','rgLo','rgHi','lvl','own'])$(id).disabled=!!act;
+  for(const id of ['rgUp','gpBtn','sndBtn','latBtn','inSel','mode','baseSel','rgLo','rgHi','lvl','own'])$(id).disabled=!!act;
   document.querySelectorAll('[data-act]').forEach(b=>b.disabled=!!act);
 }
 const later=(f,ms)=>timers.push(setTimeout(f,ms));
@@ -428,7 +463,7 @@ function stop(msg){
   const m=say,a=act;gen++;act=null;say=null;onFrame=null;timers.forEach(clearTimeout);timers=[];hush();
   lock?.release?.().catch(()=>{});lock=null;
   if(a==='train')trainStopped();
-  if(a==='range')$('rgBtn').textContent='Medir mi rango';
+  if(a==='range'){$('rgBtn').textContent='Medir mi rango';rangeTip()}
   if(playBtn){playBtn.textContent='Escuchar';playBtn=null}
   if(a==='song')$('sgBtn').textContent='Grabar melodía';
   if(msg&&m)m(msg);ui();rest();
@@ -492,6 +527,7 @@ $('baseBtn').onclick=()=>run('base',async g=>{await ready();if(await learnVoice(
 const SCALE=[0,2,4,5,7,9,11];
 const isSong=()=>$('lvl').value.startsWith('s:');
 const songOf=()=>songs.find(s=>'s:'+s.id===$('lvl').value);
+let entries=store.get('eco-entries',[]);if(!Array.isArray(entries))entries=[];
 let notesLog=store.get('eco-notes',{}),recent=store.get('eco-recent',{});
 const known=m=>{const l=notesLog[m]||[];return l.length>=3&&l.slice(-3).every(e=>Math.abs(e)<=50)};
 const inScale=m=>SCALE.includes((((m-base)%12)+12)%12);
@@ -503,7 +539,7 @@ function zone(lv){
 const any=a=>a[Math.floor(Math.random()*a.length)];
 let S=null; // sesión: {plan,i,again,prev,res}
 function pick(test){
-  const lv=+$('lvl').value,z=zone(lv);
+  const lv=+$('lvl').value||1,z=zone(lv);
   if(lv===4){
     const sc=z.filter(inScale),n=3+Math.floor(Math.random()*2);let i=Math.floor(Math.random()*sc.length);const o=[{m:sc[i],d:500}];
     while(o.length<n){const c=sc.filter(m=>m!==o[o.length-1].m&&Math.abs(m-o[o.length-1].m)<=4);if(!c.length)break;o.push({m:any(c),d:500})}
@@ -517,12 +553,14 @@ function pick(test){
   }
   return{notes:[{m:any(c),d:1000}],test};
 }
+const STEPS={e1:{t:'con "mmm"',h:'Boca cerrada: "mmm" suave, sin empujar.'},e2:{t:'"mmm-a"',h:'Parte en la "mmm" y ábrela a "a" sin mover la nota.'},e3:{t:'"a" directa',h:'Ahora "a", como si la "mmm" siguiera ahí.'}};
 function newSession(){
   S={i:0,again:[],prev:null,res:[],retry:null,cur:null};
   if(isSong()){
     const s=songOf(),k=songFit(s).k,ph=phrases(s.notes).map(p=>p.map(n=>({m:n.m+k,d:n.d})));
     const rounds=clamp(Math.round(12/ph.length),1,4);S.plan=[];for(let r=0;r<rounds;r++)S.plan.push(...ph.map((notes,j)=>({notes,label:'Frase '+(j+1)})));
-  }else S.plan=[...Array(5).fill('t0'),...Array(20).fill('p'),...Array(5).fill('t1')];
+  }else if($('lvl').value==='e')S.plan=Array(6).fill(['e1','e2','e3']).flat();
+  else S.plan=[...Array(5).fill('t0'),...Array(20).fill('p'),...Array(5).fill('t1')];
 }
 function nextItem(){
   if(S.retry){const r=S.retry;S.retry=null;return r}
@@ -531,6 +569,7 @@ function nextItem(){
   if(due>=0&&slot!=='t0'&&slot!=='t1'&&S.i<S.plan.length){const x=S.again.splice(due,1)[0].item;return{...x,tries:0,extra:true}}
   if(slot===undefined)return null;
   S.i++;
+  if(slot[0]==='e'){if(slot==='e1')S.em=pick(true).notes;return{notes:S.em,tries:0,slot,step:STEPS[slot]}}
   return typeof slot==='object'?{...slot,tries:0}:{...pick(slot!=='p'),tries:0,slot};
 }
 const msgTrain=m=>{$('phase').textContent='En pausa';$('result').className='';$('result').textContent=m};
@@ -553,9 +592,9 @@ function trial(g){
   const it=nextItem();if(!it)return finishSession();
   S.cur=it;
   const seq=it.notes,m=seq[0].m,one=seq.length===1,long=it.tries>0,tol=+$('tol').value,g0=gen;
-  $('tNote').textContent=(one?'Nota: ':'Frase: ')+seq.map(n=>nName(n.m)).join(' ')+(long?' (otra vez)':'');
+  $('tNote').textContent=(one?'Nota: ':'Frase: ')+seq.map(n=>nName(n.m)).join(' ')+(long?' (otra vez)':'')+(it.step?', '+it.step.t:'');
   $('tProg').textContent=it.test?'Prueba, sin ayudas':(it.label?it.label+', ':'')+Math.min(S.i,S.plan.length)+'/'+S.plan.length;
-  $('result').textContent='';$('result').className='';$('phase').textContent='Escucha';
+  $('result').textContent=it.step?it.step.h:'';$('result').className='';$('phase').textContent='Escucha';
   const mine=$('own').checked&&!!voice&&!known(m)&&Math.abs(m-voice.m)<=12;
   let at=0;for(const n of seq){const d=(one?(long?2000:1000):n.d*(long?1.25:1))/1000;note(n.m,d,{at,mine});at+=d}
   const ref=at*1000,cue=ref+1000,total=one?0:seq.reduce((a,n)=>a+n.d,0);
@@ -598,7 +637,8 @@ function trial(g){
 }
 const days=()=>Object.fromEntries(Object.entries(store.get('eco-days',{})).filter(([,d])=>d?.n>0&&d.e?.length));
 const dayKey=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
-function log(m,e){
+function log(m,e,what){
+  if(what){entries=[...entries,{m,e,k:what}].slice(-60);store.set('eco-entries',entries);coach()}
   (notesLog[m]=notesLog[m]||[]).push(e);notesLog[m]=notesLog[m].slice(-8);store.set('eco-notes',notesLog);
   const h=days(),k=dayKey(),d=h[k]||{n:0,h:0,e:[]};d.n++;if(Math.abs(e)<=50)d.h++;d.e=[...d.e,e].slice(-150);h[k]=d;store.set('eco-days',h);
   if(!isSong()){const l=$('lvl').value;recent[l]=[...(recent[l]||[]),Math.abs(e)<=50?1:0].slice(-20);store.set('eco-recent',recent)}
@@ -612,19 +652,18 @@ function judge(g,it,r,M,rel){
     it.miss=(it.miss||0)+1;if(it.miss>=3){stop('Tres veces sin escucharte. Revisa el micrófono en Ajustes y toca Seguir.');S.retry={...it,miss:0};return}
     S.retry=it;later(()=>trial(g),1900);return;
   }
-  const e=r.entry,a=Math.abs(e),hit=a<=M.tol,up=e>0,first=!it.tries&&!it.extra;
-  if(first){log(M.m,e);S.res.push({m:M.m,e,slot:it.slot})}
+  const e=r.entry,a=Math.abs(e),hit=a<=M.tol,up=e>0,first=!it.tries&&!it.extra,k=kind(r,M.tol);
+  if(first){if(!it.step||it.slot==='e3')log(M.m,e,M.one?kind(r):null);S.res.push({m:M.m,e,slot:it.slot})}
   M.done=true;draw(M);
   if(hit){click(1320);click(1760,.1)}else click(up?1900:260);
   $('phase').textContent=hit?'¡Justo!':a<=100?(up?'Casi, un poco alto':'Casi, un poco bajo'):a<=250?(up?'Entraste alto':'Entraste bajo'):(up?'Muy arriba':'Muy abajo');
   R.className=hit?'ok':'bad';
   let t=hit?'Entraste a '+(e>0?'+':'')+e+' cents.':(a>=95?'Entraste '+semis(e)+' '+(up?'más arriba':'más abajo')+'.':'Entraste '+a+' cents '+(up?'arriba':'abajo')+'.');
-  const later2=M.one?r.late??r.settled:null;
-  if(!hit&&later2!=null&&Math.abs(later2)<=M.tol)t+=' Después la encontraste: ahora falta partir ahí.';
-  else if(!hit)t+=up?' Imagínala un poco más grave.':' Imagínala un poco más aguda.';
+  if(!hit)t+=' '+(!M.one?(up?'Imagínala un poco más grave.':'Imagínala un poco más aguda.'):{sube:'Partiste abajo y subiste hasta la nota. Ten la nota lista en la cabeza antes de soltar la voz.',baja:'Partiste arriba y bajaste hasta la nota. Empieza con menos fuerza.',
+    otra:'La voz salió firme, pero en otra nota. Imagínala un poco más '+(up?'grave':'aguda')+'.',busca:'La voz se movió buscando la nota. Espera a oírla en tu cabeza y recién ahí canta.'}[k]);
   if(!M.one){const p=matchPhrase(rel,it.notes,Math.max(60,M.tol));t+=' Notas de la frase: '+p.hit+' de '+p.of+'.'}
   R.textContent=t;
-  if(!hit&&!it.test){
+  if(!hit&&!it.test&&!it.step){
     if(!it.tries)S.retry={...it,tries:1};
     else if(!it.extra)S.again.push({item:{notes:it.notes,label:it.label},at:S.i+3+Math.floor(Math.random()*3)});
   }
@@ -637,11 +676,34 @@ function finishSession(){
   const a=of('t0'),b=of('t1');$('goBtn').textContent='Otra ronda';$('tProg').textContent='';$('tNote').textContent='Ronda terminada';$('phase').textContent='Listo por ahora';$('result').className='';
   let t=a.length&&b.length?'Pruebas: '+h(a)+' de '+a.length+' al empezar, '+h(b)+' de '+b.length+' al terminar.':s.res.length?'Entradas acertadas a la primera: '+h(s.res)+' de '+s.res.length+'.':'';
   if(s.res.length)t+=' Error típico: '+err(s.res)+' cents.';
+  const steps=['e1','e2','e3'].map(of);
+  if(steps[0].length)t='Acertaste con "mmm" '+h(steps[0])+' de '+steps[0].length+', con "mmm-a" '+h(steps[1])+' de '+steps[1].length+' y con "a" directa '+h(steps[2])+' de '+steps[2].length+'.'+(h(steps[0])>h(steps[2])?' La "mmm" te ayuda: úsala, cada vez más corta, antes de tus frases.':'');
   const w=[...new Set(s.res.filter(x=>Math.abs(x.e)>50).sort((x,y)=>Math.abs(y.e)-Math.abs(x.e)).map(x=>nName(x.m)))].slice(0,3);
   if(w.length)t+=' Te costaron más: '+w.join(', ')+'.';
+  if(!isSong()&&!steps[0].length&&diagnose(entries)?.main)t+=' Abajo, en "Tu entrada", te explico qué está pasando.';
   $('result').textContent=t;
   const l=$('lvl').value,rr=recent[l]||[];
   if(!isSong()&&+l<4&&rr.length>=20&&rr.reduce((x,y)=>x+y,0)/rr.length>=.7){$('upBtn').textContent='Pasar a '+$('lvl').options[+l].textContent;$('upBtn').hidden=false;$('upBtn').onclick=()=>{$('lvl').value=String(+l+1);$('lvl').onchange()}}
+}
+// ---------- Explicación de la entrada ----------
+const COACH={
+  sube:{t:'Partes desde abajo y subes hasta la nota',w:'Suele pasar cuando la voz sale antes de tener la nota clara en la cabeza, o antes de que el aire esté fluyendo.',
+    d:['Respira, espera un tiempo y oye la nota en tu cabeza. Recién ahí canta.','Canta "mmm" con la boca cerrada hasta que quede justa y ábrela a "mmm-a" sin mover la nota.','Acorta la "mmm" en cada intento, hasta que casi no se note.']},
+  baja:{t:'Partes desde arriba y bajas hasta la nota',w:'Puede ser que empieces con un golpe de voz: mucha fuerza y poco aire al partir.',
+    d:['Baja el volumen a la mitad en la entrada.','Canta "ja, ja, ja" muy suave en la misma nota, para que el aire salga primero.','Quita de a poco la "j" y deja la "a" con la misma suavidad.']},
+  otra:{t:'Tu voz sale firme, pero en otra nota',w:'Controlas bien la voz. Lo que falla es la nota que tienes en la cabeza al partir.',
+    d:['Toca una nota en tu piano o guitarra y espera tres segundos en silencio, oyéndola por dentro.','Cántala y, sin dejar de cantar, vuelve a tocarla para comparar.','Si no calza, desliza la voz hasta igualarla. Para, respira y vuelve a entrar directo ahí.']},
+  busca:{t:'La voz se mueve buscando la nota',w:'Sueltas la voz sin haber decidido la nota, y la buscas mientras suena.',
+    d:['No cantes hasta oírla en tu cabeza. Si no la oyes, vuelve a escucharla.','Canta notas cortas, "du, du, du", todas en la misma altura.','Después sostén una larga con la misma sensación.']}};
+function coach(){
+  const d=diagnose(entries),B=$('coachBody'),p=(textContent,className='')=>el('p',{textContent,className});
+  const go=el('button',{className:'alt',textContent:'Hacer el taller de entrada',onclick:()=>{$('lvl').value='e';$('lvl').onchange();scrollTo(0,0);$('goBtn').click()}});go.dataset.act=1;go.disabled=!!act;
+  if(!d){B.replaceChildren(p('Después de 8 notas te explico qué hace tu voz al entrar y cómo corregirlo. Llevas '+entries.length+'.'),go);return}
+  if(!d.main){B.replaceChildren(p('Vas bien: acertaste '+(d.total-d.miss)+' de tus últimas '+d.total+' entradas. Prueba con más saltos o con frases.'));return}
+  const c=COACH[d.main],side=d.main==='otra'?(d.side<-20?' Casi siempre te quedas abajo.':d.side>20?' Casi siempre te pasas hacia arriba.':''):'';
+  B.replaceChildren(el('p',{},el('b',{textContent:c.t+'.'}),' Pasó en '+d.times+' de tus '+d.miss+' entradas desviadas, de '+d.total+' en total.'+side),p(c.w),el('ol',{},...c.d.map(t=>el('li',{textContent:t}))),
+    ...(d.zone?[p(d.zone==='agudas'?'Además, en tus notas más agudas entras más bajo que en el resto. Piénsalas un poco más arriba, sin subir el volumen.':'Además, en tus notas más graves entras más arriba que en el resto. Suelta la mandíbula y no aprietes para bajar.')]:[]),
+    go,el('p',{className:'muted',style:'margin-top:10px'},'Ejercicios tomados de ',el('a',{href:'https://www.berklee.edu/news/woodshed-improving-vocal-pitch-accuracy',target:'_blank',rel:'noopener',textContent:'Berklee'}),', ',el('a',{href:'https://capetowncamerata.co.za/when-singers-scoop-and-how-to-fix-it/',target:'_blank',rel:'noopener',textContent:'Cape Town Camerata'}),' y ',el('a',{href:'https://cadencetutor.com/learn/how-to-stop-scooping',target:'_blank',rel:'noopener',textContent:'Cadence'}),'. El diagnóstico lo hace Eco a partir de tu tono, no reemplaza a un profesor.'));
 }
 function stats(){
   const h=days(),d=h[dayKey()];
@@ -669,21 +731,33 @@ function clearMeter(M={one:true,seq:[],tol:+$('tol').value,S:300,T:2300,pts:[]})
 addEventListener('resize',()=>shown&&draw(shown));
 
 // ---------- Rango ----------
-$('rgBtn').onclick=()=>{
+// got: extremos medidos. up: solo busca más arriba y suma a lo que ya había.
+let got=null,rgStep='';
+function rangeRun(up){
   const L=$('rgLive');
-  if(act==='range'){const r=$('rgBtn').r;stop();if(r&&r.hi-r.lo>=5){setRange(r.lo,r.hi);showRange();L.textContent='Tu rango: '+nName(r.lo)+' a '+nName(r.hi)+'.'}else L.textContent='Faltó recorrido. Prueba otra vez, bajando y subiendo más.';return}
+  if(act==='range'){
+    if(rgStep==='low'&&got){rgStep='high';$('rgBtn').textContent='Listo';return}
+    const r=got,st=rgStep;stop();
+    if(st==='up'&&range){const n=r?Math.max(range.hi,r.hi):range.hi,more=n-range.hi;setRange(range.lo,n);showRange();L.textContent=more?'Ganaste '+more+(more===1?' semitono':' semitonos')+': '+nName(range.lo)+' a '+nName(range.hi)+'.':'Sigue igual: '+nName(range.lo)+' a '+nName(range.hi)+'.';return}
+    if(r&&r.hi-r.lo>=5){setRange(r.lo,r.hi);showRange();L.textContent='Tu rango: '+nName(r.lo)+' a '+nName(r.hi)+'.'}else L.textContent='Faltó recorrido. Prueba otra vez, bajando y subiendo más.';return}
   run('range',async g=>{
-    $('rgBtn').r=null;L.textContent='Un segundo…';awake(g);await ready();if(!alive(g))return;
-    $('rgBtn').textContent='Listo';L.textContent='Canta "aaa"…';
-    let tr=[],lo=null,hi=null,n=0;
+    got=null;rgStep=up?'up':'low';L.textContent='Un segundo…';awake(g);await ready();if(!alive(g))return;
+    $('rgBtn').textContent=up?'Listo':'Ahora, lo agudo';$('rgUp').hidden=true;
+    let tr=[],lo=null,hi=null,n=0;const HOW={low:'Baja con "aaa" y mantén la más grave.',high:'Sube con "ei", como llamando a alguien, y mantén la más aguda.',up:'Sube con "ei" o con una voz más liviana. Para si molesta.'};
+    const show=()=>L.textContent=HOW[rgStep]+(lo!=null?' Llevas '+nName(lo)+' a '+nName(hi)+'.':'');show();
     onFrame=now=>{
       tr.push({t:now,m:pitch?f2m(pitch):null});if(++n%8)return;
       tr=tr.filter(p=>now-p.t<2500);
-      for(const h of heldNotes(tr,400)){const m=Math.round(h.m);if(m<LO||m>HI)continue;lo=lo==null?m:Math.min(lo,m);hi=hi==null?m:Math.max(hi,m)}
-      if(lo!=null){$('rgBtn').r={lo,hi};L.textContent=nName(lo)+' a '+nName(hi)+(pitch?'  (ahora '+nName(Math.round(f2m(pitch)))+')':'')}
+      for(const h of heldNotes(tr,300,false,1.2)){const m=Math.round(h.m);if(m<LO||m>HI)continue;lo=lo==null?m:Math.min(lo,m);hi=hi==null?m:Math.max(hi,m)}
+      if(lo!=null)got={lo,hi};show();
     };
   },m=>L.textContent=m);
-};
+}
+$('rgBtn').onclick=()=>rangeRun(false);$('rgUp').onclick=()=>rangeRun(true);
+function rangeTip(){
+  $('rgUp').hidden=!range||act==='range';
+  $('rgHelp').textContent=range&&range.hi-range.lo<19?'Tu rango puede haber quedado corto arriba: es fácil parar antes de tiempo al subir. Toca "Buscar más arriba" y sube con "ei", como llamando a alguien. Lo nuevo se suma a lo que ya mediste.':'Primero bajas hasta tu nota más grave y después subes hasta la más aguda. Mantén cada extremo un segundo, sin apretar la garganta.';
+}
 
 // ---------- Canciones ----------
 const spanOf=s=>[Math.min(...s.notes.map(n=>n.m)),Math.max(...s.notes.map(n=>n.m))];
@@ -691,7 +765,8 @@ const spanOf=s=>[Math.min(...s.notes.map(n=>n.m)),Math.max(...s.notes.map(n=>n.m
 function songFit(s){const[a,b]=spanOf(s);if(range)return fit(a,b,range.lo,range.hi);const k=12*Math.round(((base??(a+b)/2)-(a+b)/2)/12);return{k,d:0,oct:k/12,ok:true,guess:true}}
 function fitText(f,key){
   if(f.guess)return 'Mide tu rango para saber si te queda.';
-  if(!f.ok)return 'Te queda grande por '+f.over+(f.over===1?' semitono':' semitonos')+'. Puedes cambiar la melodía en los extremos.';
+  if(!f.ok&&f.over>3)return 'Te queda grande por '+f.over+' semitonos.';
+  if(!f.ok){const n=Math.abs(f.d);return (f.over===1?'Te falta 1 semitono de rango':'Te faltan '+f.over+' semitonos de rango')+(n?', tocándola '+n+(n===1?' semitono':' semitonos')+' más '+(f.d>0?'arriba':'abajo'):'')+'. Cambia la melodía en los extremos o busca más arriba.'}
   const o=f.oct?', una'+(Math.abs(f.oct)>1?'s '+Math.abs(f.oct)+' octavas ':' octava ')+(f.oct<0?'más abajo':'más arriba'):'';
   const o2=o.replace('unas','').replace('  ',' ');
   if(!f.d)return 'Te queda en su tono'+o2+(f.margin?'.':', justo en el límite de tu rango.');
@@ -711,14 +786,29 @@ function renderSongs(){
       el('div',{className:'row'},btn('Practicar',()=>{$('lvl').value='s:'+s.id;$('lvl').onchange();tab('train');$('goBtn').click()}),btn('Escuchar',e=>playSong(e.currentTarget,s.notes,f.k)),del));
   }));
   $('lvl').value=sel;if(!$('lvl').value)$('lvl').value='1';
-  // Catálogo
-  const G=[['Te quedan en su tono',[]],['Te quedan cambiando el tono',[]],['Piden más rango del que tienes hoy',[]]];
-  $('catHelp').textContent=(range?'Comparo el rango de cada canción con el tuyo. ':'Mide tu rango arriba y las ordeno según cuáles te quedan. ')+'Los rangos son aproximados, los publican otros sitios y pueden venir en otro tono que la grabación.';
-  const row=([t,a,lo,hi,key,src],f)=>el('li',{},el('b',{textContent:t+', '+a}),el('span',{className:'muted'},nName(lo)+' a '+nName(hi)+'. '+(f?fitText(f,key)+' ':''),el('a',{href:src,target:'_blank',rel:'noopener',textContent:'Fuente'})));
-  if(!range){$('cat').replaceChildren(el('ul',{className:'list'},...[...SONGS].sort((x,y)=>(x[3]-x[2])-(y[3]-y[2])).map(s=>row(s))));return}
-  for(const s of SONGS){const f=fit(s[2],s[3],range.lo,range.hi);G[!f.ok?2:f.d?1:0][1].push([s,f])}
-  G[0][1].sort((x,y)=>y[1].margin-x[1].margin);G[1][1].sort((x,y)=>Math.abs(x[1].d)-Math.abs(y[1].d));G[2][1].sort((x,y)=>x[1].over-y[1].over);
-  $('cat').replaceChildren(...G.filter(x=>x[1].length).flatMap(([h,l])=>[el('h3',{textContent:h+' ('+l.length+')'}),el('ul',{className:'list'},...l.map(([s,f])=>row(s,f)))]));
+  rangeTip();renderCat();
+}
+const NAMES_G=GROUPS.map(g=>g[0]);
+let groups=store.get('eco-groups',['Alex Warren','Coldplay','José González','Beirut']);groups=Array.isArray(groups)?groups.filter(g=>NAMES_G.includes(g)):[];
+let open=new Set();
+$('gpAll').append(...[...NAMES_G].sort().map(value=>el('option',{value})));
+function addGroup(){
+  const q=$('gpName').value.trim(),M=$('gpMsg');if(!q)return;const g=findGroup(q,NAMES_G);
+  if(!g){M.replaceChildren('Todavía no tengo canciones de '+q+'. Puedes ',el('a',{href:'https://singingcarrots.com/artist-range?artist='+encodeURIComponent(q),target:'_blank',rel:'noopener',textContent:'ver si Singing Carrots las tiene'}),' o tocar la melodía aquí abajo y te digo si te queda.');return}
+  if(!groups.includes(g))groups=[g,...groups];store.set('eco-groups',groups);$('gpName').value='';M.textContent=NAMES_G.includes(g)&&plain(g)!==plain(q)?'Agregué '+g+'.':'';renderCat();
+}
+$('gpBtn').onclick=addGroup;$('gpName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();addGroup()}};
+function renderCat(){
+  $('gpMine').replaceChildren(...groups.map(g=>el('button',{className:'alt chip',textContent:g+' ×',ariaLabel:'Quitar '+g,onclick:()=>{groups=groups.filter(x=>x!==g);store.set('eco-groups',groups);renderCat()}})));
+  const list=SONGS.filter(s=>!groups.length||groups.includes(s.a));
+  $('catHelp').textContent=(groups.length?'':'Sin grupos elegidos, te muestro todos. ')+'Los rangos son aproximados: los publican otros sitios, a veces incluyen coros o vienen en otro tono que la grabación.'+(groups.includes('Beirut')?' De Beirut solo encontré una canción con rango publicado.':'')+(groups.includes('José González')?' De José González, dos.':'');
+  const row=(s,f)=>el('li',{},el('b',{textContent:s.t+(groups.length===1?'':', '+s.a)}),el('span',{className:'muted'},nName(s.lo)+' a '+nName(s.hi)+'. '+(f?fitText(f,s.key)+' ':''),el('a',{href:s.src,target:'_blank',rel:'noopener',textContent:'Fuente'})));
+  const T=range?[['Te quedan en su tono',[]],['Te quedan cambiando el tono',[]],['Casi te quedan',[]],['Piden bastante más rango',[]]]:[['Mide tu rango y te digo cuáles te quedan',list.map(s=>[s,null]).sort((x,y)=>(x[0].hi-x[0].lo)-(y[0].hi-y[0].lo))]];
+  if(range){for(const s of list){const f=fit(s.lo,s.hi,range.lo,range.hi);T[f.ok?(f.d?1:0):f.over<=3?2:3][1].push([s,f])}
+    T[0][1].sort((x,y)=>y[1].margin-x[1].margin);T[1][1].sort((x,y)=>Math.abs(x[1].d)-Math.abs(y[1].d));for(const i of [2,3])T[i][1].sort((x,y)=>x[1].over-y[1].over)}
+  $('cat').replaceChildren(...T.filter(x=>x[1].length).flatMap(([h,l])=>{const max=open.has(h)?1e9:h[0]==='P'?0:8;
+    return[el('h3',{textContent:h+' ('+l.length+')'}),el('ul',{className:'list'},...l.slice(0,max).map(([s,f])=>row(s,f))),...(l.length>max?[el('button',{className:'alt',textContent:max?'Ver las '+l.length:'Ver cuáles',onclick:()=>{open.add(h);renderCat()}})]:[])]}));
+  if(range&&!T[0][1].length&&!T[1][1].length)$('cat').prepend(el('p',{textContent:'Ninguna de estas cabe completa en tu rango de hoy. Mira las que casi te quedan, o agrega grupos de voz más grave, como The National o Jack Johnson.'}));
 }
 let playBtn=null;
 const playSong=(btn,notes,k=0)=>{if(playBtn===btn){stop();return}if(act)return;playBtn=btn;run('play',async g=>{btn.textContent='Parar';btn.disabled=false;await ready();if(!alive(g))return;let at=0;for(const n of notes){note(n.m+k,n.d/1000,{at});at+=n.d/1000}later(()=>stop(),at*1000+200)},m=>$('sgLive').textContent=m)};
@@ -774,7 +864,7 @@ function tab(n){
 }
 TABS.forEach((t,i)=>{$('t-'+t).onclick=()=>tab(t);$('t-'+t).onkeydown=e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=TABS[(i+d+3)%3];tab(n);$('t-'+n).focus()}}});
 
-renderSongs();$('lvl').value=['1','2','3','4'].includes(store.get('eco-lvl','1'))?store.get('eco-lvl','1'):'1';stats();clearMeter();ui();
+renderSongs();$('lvl').value=['e','1','2','3','4'].includes(store.get('eco-lvl','1'))?store.get('eco-lvl','1'):'1';stats();coach();clearMeter();ui();
 if(base!=null)$('result').textContent='Conecta tus audífonos y toca Empezar.';
 }
 </script>
