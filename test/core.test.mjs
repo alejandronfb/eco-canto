@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const src=html.match(/<script id="core">([\s\S]*?)<\/script>/)[1];
-const C=new Function(src+';return{yin,m2f,f2m,med,attack,heldNotes,toMelody,phrases,matchPhrase,fit,keyName,voiceLoop,nName,kind,diagnose,findGroup}')();
+const C=new Function(src+';return{yin,m2f,f2m,med,attack,heldNotes,toMelody,phrases,matchPhrase,fit,keyName,voiceLoop,nName,kind,diagnose,findGroup,timeline,fragJudge,TRAD}')();
 
 // Voz sintética: midi(t) a muestras, con armónicos
 function sing(midi,dur,sr=48000,amp=.1){const x=new Float32Array(dur*sr);let p=0;for(let i=0;i<x.length;i++){const m=midi(i/sr);if(m==null)continue;p+=2*Math.PI*C.m2f(m)/sr;x[i]=amp*(Math.sin(p)+.6*Math.sin(2*p)+.4*Math.sin(3*p)+.2*Math.sin(4*p))+(Math.random()-.5)*.002}return x}
@@ -48,3 +48,17 @@ test('resume el patrón de las entradas',()=>{
 test('encuentra grupos con errores de tipeo',()=>{const n=['Coldplay','José González','Alex Warren','Beirut','Oasis'];
   assert.equal(C.findGroup('jose gonzalez',n),'José González');assert.equal(C.findGroup('Cold play',n),'Coldplay');assert.equal(C.findGroup('alex waren',n),'Alex Warren');assert.equal(C.findGroup('Muse',n),null);assert.equal(C.findGroup('Los Bunkers',n),null)});
 test('el rango cuenta una nota aguda temblorosa',()=>{const h=C.heldNotes(frames(sing(t=>60+.6*Math.sin(2*Math.PI*5*t),1)),300,false,1.2);assert.ok(h.length&&h.every(x=>Math.abs(x.m-60)<.5))});
+
+// Canta un fragmento: off(p) desafina la entrada de la frase p, late(p) la atrasa (segundos), null la omite
+function fragment(help,off,late=()=>0,legato=false){
+  const ph=C.TRAD[2][2].map(p=>p.map(([m,b])=>({m,d:b*600}))),tl=C.timeline(ph,{k:-19,help}),J=C.fragJudge(tl,50);
+  const x=sing(t=>{const ms=t*1000;let n=null;for(const q of tl.notes){const l=q.first?late(q.p):0;if(l==null&&off(q.p)==null)continue;if(ms>=q.t0+l*1000&&ms<q.t1-(legato?0:20))n=q}
+    if(!n&&legato)n=[...tl.notes].reverse().find(q=>q.t0<=ms);if(!n||off(n.p)===null)return null;const st=tl.starts[n.p].t+late(n.p)*1000;return n.m+(ms<st+200?off(n.p):0)},(tl.end+500)/1000);
+  const live=[];for(const f of frames(x)){const v=J.push(f.t,f.m);if(v)live.push(v)}return{live,...J.result()};
+}
+test('cada entrada del fragmento se juzga una vez y en el momento',()=>{
+  const r=fragment('first',p=>[0,-1.5,0,1][p]);assert.deepEqual(r.live.map(v=>v.p),[0,1,2,3]);assert.deepEqual(r.entries.map(v=>v.ok),[true,false,true,false]);
+  assert.ok(Math.abs(r.entries[1].e+150)<15,String(r.entries[1].e));assert.ok(r.entries[3].e>80);assert.ok(r.hit>=20,r.hit+' de '+r.of)});
+test('entrar tarde o no entrar no cuenta como acierto',()=>{
+  const r=fragment('melody',p=>p===2?null:0,p=>p===1?.4:0);assert.deepEqual(r.entries.map(v=>v.ok),[true,false,false,true]);assert.ok(r.entries[1].dt>350&&r.entries[1].inTune);assert.ok(r.entries[2].none)});
+test('ligar una frase con la siguiente no confunde la entrada',()=>{const r=fragment('none',()=>0,()=>0,true);assert.ok(r.entries.every(v=>!v.none&&Math.abs(v.e)<=50),JSON.stringify(r.entries))});
